@@ -244,7 +244,7 @@ resource "aws_lb_listener_rule" "main" {
 
   condition {
     host_header {
-      values = ["local.host_headers"] # Match Catalogue hostname
+      values = [local.host_headers] # Match Catalogue hostname
       # catalogue.backend-alb-dev.daws92s.store
     }
   }
