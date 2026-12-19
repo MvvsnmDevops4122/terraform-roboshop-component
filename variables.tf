@@ -1,34 +1,62 @@
 
-# Project name
+# --------------------------------------------------------
+# Project Name
+# --------------------------------------------------------
+
 variable "project" {
-  default = "roboshop"
+  default = "roboshop" # Name of the project
 }
 
-# Environment name (dev, uat, prod)
+
+# --------------------------------------------------------
+# Environment Name
+# --------------------------------------------------------
+
 variable "environment" {
-  default = "dev"
+  default = "dev" # Deployment environment (dev, uat, prod)
 }
 
+
+# --------------------------------------------------------
 # Route 53 Hosted Zone ID
+# --------------------------------------------------------
+
 variable "zone_id" {
-  default = "Z076746614D87GD4SF3TG"
+  default = "Z076746614D87GD4SF3TG" # Hosted Zone ID for the domain
 }
 
-# Domain name used for DNS records
+
+# --------------------------------------------------------
+# Domain Name
+# --------------------------------------------------------
+
 variable "domain_name" {
-  default = "mvvsnm.online"
+  default = "mvvsnm.online" # Domain name used for DNS records
 }
 
-# Application version
+
+# --------------------------------------------------------
+# Application Version
+# --------------------------------------------------------
+
 variable "app_version" {
-  default = "v4"
+  default = "v4" # Version of the application to deploy
 }
 
+
+# --------------------------------------------------------
+# Component Name
+# --------------------------------------------------------
 
 variable "component" {
-  type = string
+  type = string # Name of the application component
 }
 
+
+# --------------------------------------------------------
+# ALB Listener Rule Priority
+# --------------------------------------------------------
+
 variable "rule_priority" {
-  type = number
+  type = number # Priority of the ALB listener rule
 }

@@ -1,13 +1,16 @@
 
+# --------------------------------------------------------
+# Create EC2 Instance
+# --------------------------------------------------------
 
 resource "aws_instance" "main" {
-  ami           = local.ami_id      
-  instance_type = "t3.micro"        
+  ami           = local.ami_id
+  instance_type = "t3.micro"
 
-  subnet_id              = local.private_subnet_id 
-  vpc_security_group_ids = [local.sg_id]  
+  subnet_id              = local.private_subnet_id
+  vpc_security_group_ids = [local.sg_id]
 
-  
+  # Assign common tags and instance name
   tags = merge(
     local.common_tags,
     {
@@ -17,6 +20,9 @@ resource "aws_instance" "main" {
 }
 
 
+# --------------------------------------------------------
+# Configure EC2 Instance Using Ansible
+# --------------------------------------------------------
 
 resource "terraform_data" "main" {
 
@@ -25,7 +31,7 @@ resource "terraform_data" "main" {
     aws_instance.main.id
   ]
 
-  # SSH connection details for the Catalogue EC2 instance
+  # Configure SSH connection to the EC2 instance
   connection {
     type     = "ssh"
     user     = "ec2-user"
@@ -35,11 +41,11 @@ resource "terraform_data" "main" {
 
   # Copy bootstrap script to the EC2 instance
   provisioner "file" {
-    source      = "bootstrap.sh"
+    source      = "${path.module}/bootstrap.sh"
     destination = "/tmp/bootstrap.sh"
   }
 
-  # Execute bootstrap script to configure Catalogue application
+  # Execute bootstrap script to configure the application
   provisioner "remote-exec" {
     inline = [
       "chmod +x /tmp/bootstrap.sh",
@@ -49,22 +55,26 @@ resource "terraform_data" "main" {
 }
 
 
-
+# --------------------------------------------------------
+# Stop EC2 Instance After Configuration
+# --------------------------------------------------------
 
 resource "aws_ec2_instance_state" "main" {
-  instance_id = aws_instance.main.id # Catalogue EC2 instance ID
-  state       = "stopped"                           # Stop the instance after configuration
+  instance_id = aws_instance.main.id
+  state       = "stopped"
 
-  # Ensure application configuration completes before stopping
+  # Wait until application configuration is complete
   depends_on = [terraform_data.main]
 }
 
 
-
+# --------------------------------------------------------
+# Create AMI From Configured EC2 Instance
+# --------------------------------------------------------
 
 resource "aws_ami_from_instance" "main" {
-  name               = "${local.common_name}-${var.component}-${var.app_version}-${aws_instance.main.id}" # AMI name
-  source_instance_id = aws_instance.main.id # Source EC2 instance ID
+  name               = "${local.common_name}-${var.component}-${var.app_version}-${aws_instance.main.id}"
+  source_instance_id = aws_instance.main.id
 
   # Create AMI after stopping the source instance
   depends_on = [aws_ec2_instance_state.main]
@@ -79,16 +89,20 @@ resource "aws_ami_from_instance" "main" {
 }
 
 
-resource "aws_launch_template" "main" {
-  name = "${local.common_name}-${var.component}" # Launch Template name
+# --------------------------------------------------------
+# Create Launch Template
+# --------------------------------------------------------
 
-  image_id      = aws_ami_from_instance.main.id # Use newly created Catalogue AMI
-  instance_type = "t3.micro"                          # EC2 instance type
+resource "aws_launch_template" "main" {
+  name = "${local.common_name}-${var.component}"
+
+  image_id      = aws_ami_from_instance.main.id
+  instance_type = "t3.micro"
 
   # Terminate the instance when it is shut down
   instance_initiated_shutdown_behavior = "terminate"
 
-  # Attach Catalogue Security Group
+  # Attach the component Security Group
   vpc_security_group_ids = [local.sg_id]
 
   # Update the default Launch Template version when configuration changes
@@ -120,67 +134,71 @@ resource "aws_launch_template" "main" {
 }
 
 
+# --------------------------------------------------------
+# Create Application Load Balancer Target Group
+# --------------------------------------------------------
 
 resource "aws_lb_target_group" "main" {
-  name        = "${local.common_name}-${var.component}-TG" 
-  target_type = "instance"                          
-  port        = var.component == "frontend" ? 80 : 8080                               
-  protocol    = "HTTP"                              
-  vpc_id      = local.vpc_id                        
+  name        = "${local.common_name}-${var.component}-TG"
+  target_type = "instance"
+  port        = var.component == "frontend" ? 80 : 8080
+  protocol    = "HTTP"
+  vpc_id      = local.vpc_id
 
-  deregistration_delay = 10 
+  # Wait 10 seconds before completing target deregistration
+  deregistration_delay = 10
 
   # Configure Target Group Health Check
   health_check {
-    healthy_threshold   = 2         # Successful checks required to mark target healthy
-    unhealthy_threshold = 2         # Failed checks required to mark target unhealthy
-    timeout             = 5         # Maximum time to wait for a health check response
-    interval            = 10        # Time between health checks
-    matcher             = "200-299" # Successful HTTP response codes
+    healthy_threshold   = 2
+    unhealthy_threshold = 2
+    timeout             = 5
+    interval            = 10
+    matcher             = "200-299"
     path                = var.component == "frontend" ? "/" : "/health"
     port                = var.component == "frontend" ? 80 : 8080
-    protocol            = "HTTP"    # Health check protocol
+    protocol            = "HTTP"
   }
 }
 
 
-
+# --------------------------------------------------------
+# Create Auto Scaling Group
+# --------------------------------------------------------
 
 resource "aws_autoscaling_group" "main" {
-  name                      = "${local.common_name}-${var.component}-ASG" # Auto Scaling Group name
-  max_size                  = 5                                    # Maximum EC2 instances
-  min_size                  = 1                                    # Minimum EC2 instances
-  desired_capacity          = 2                                    # Start with two EC2 instances
-  health_check_grace_period = 120                                  # Wait 120 seconds before acting on health check failures
-  health_check_type         = "ELB"                                 # Use Load Balancer health checks
-  force_delete              = true                                 # Allow deletion without waiting for instances to terminate
+  name                      = "${local.common_name}-${var.component}-ASG"
+  max_size                  = 5
+  min_size                  = 1
+  desired_capacity          = 2
+  health_check_grace_period = 120
+  health_check_type         = "ELB"
+  force_delete              = true
 
   # Attach Launch Template
-
   launch_template {
-    id      = aws_launch_template.main.id # Catalogue Launch Template ID
-    version = "$Latest"                        # Use the latest Launch Template version
+    id      = aws_launch_template.main.id
+    version = "$Latest"
   }
 
   # Select private subnets for launching EC2 instances
   vpc_zone_identifier = local.private_subnet_ids
 
-  # Attach Catalogue Target Group
+  # Attach Target Group to Auto Scaling Group
   target_group_arns = [aws_lb_target_group.main.arn]
 
   # Configure Instance Refresh
   instance_refresh {
-    strategy = "Rolling" # Replace instances gradually
+    strategy = "Rolling"
 
     preferences {
-      min_healthy_percentage = 50 # Maintain at least 50% healthy instances during refresh
+      min_healthy_percentage = 50
     }
 
-    triggers = ["launch_template"] # Start refresh when Launch Template changes
+    triggers = ["launch_template"]
   }
 
-  
-  # Apply Tags to Auto Scaling Group and EC2 Instances
+  # Apply tags to Auto Scaling Group and launched EC2 instances
   dynamic "tag" {
     for_each = merge(
       local.common_tags,
@@ -190,71 +208,71 @@ resource "aws_autoscaling_group" "main" {
     )
 
     content {
-      key                 = tag.key   # Tag name
-      value               = tag.value # Tag value
-      propagate_at_launch = true      # Apply tags to launched EC2 instances
+      key                 = tag.key
+      value               = tag.value
+      propagate_at_launch = true
     }
   }
 
- 
-  # Configure Delete Timeout
-
+  # Configure deletion timeout
   timeouts {
-    delete = "15m" # Wait up to 15 minutes for deletion
+    delete = "15m"
   }
 }
 
 
-
-
+# --------------------------------------------------------
+# Create Auto Scaling Policy
+# --------------------------------------------------------
 
 resource "aws_autoscaling_policy" "main" {
-  name                   = "${local.common_name}-${var.component}-policy" # Scaling policy name
-  autoscaling_group_name = aws_autoscaling_group.main.name     # Attach policy to Catalogue ASG
+  name                   = "${local.common_name}-${var.component}-policy"
+  autoscaling_group_name = aws_autoscaling_group.main.name
 
-  policy_type = "TargetTrackingScaling" # Automatically scale based on a target metric
+  policy_type = "TargetTrackingScaling"
 
-
-  # Configure Target Tracking
-  
+  # Configure Target Tracking Based on CPU Utilization
   target_tracking_configuration {
     predefined_metric_specification {
-      predefined_metric_type = "ASGAverageCPUUtilization" # Monitor average CPU utilization
+      predefined_metric_type = "ASGAverageCPUUtilization"
     }
 
-    target_value = 75.0 # Maintain average CPU utilization around 75%
+    # Maintain average CPU utilization around 75%
+    target_value = 75.0
   }
 }
 
 
-
-
+# --------------------------------------------------------
+# Create ALB Listener Rule
+# --------------------------------------------------------
 
 resource "aws_lb_listener_rule" "main" {
   listener_arn = local.alb_listener_arn
-  priority     = var.rule_priority                            # Rule priority
+  priority     = var.rule_priority
 
-
-
+  # Forward matching requests to the component Target Group
   action {
-    type             = "forward"                         # Forward incoming requests
-    target_group_arn = aws_lb_target_group.main.arn # Catalogue Target Group ARN
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.main.arn
   }
 
-
+  # Match incoming requests using the component hostname
   condition {
     host_header {
-      values = [local.host_headers] # Match Catalogue hostname
-      # catalogue.backend-alb-dev.daws92s.store
+      values = [local.host_headers]
     }
   }
 }
 
 
+# --------------------------------------------------------
+# Terminate Original EC2 Instance
+# --------------------------------------------------------
 
 resource "terraform_data" "main-delete" {
 
-  # Re-run when the Catalogue EC2 instance ID changes
+  # Re-run when the original EC2 instance ID changes
   triggers_replace = [
     aws_instance.main.id
   ]
@@ -262,8 +280,7 @@ resource "terraform_data" "main-delete" {
   # Wait until the Auto Scaling Policy is created
   depends_on = [aws_autoscaling_policy.main]
 
- 
-
+  # Terminate the original EC2 instance after AMI and ASG creation
   provisioner "local-exec" {
     command = "aws ec2 terminate-instances --instance-ids ${aws_instance.main.id}"
   }
